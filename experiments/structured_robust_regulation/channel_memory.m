@@ -6,7 +6,7 @@ SML = true;
 
 if SML
     op1 = op_sml(m, L);
-    order = {[1, 1], [1,1]};
+    order = {[2, 1], [2,1]};
 else
     op1 = op_gen();
     op1.monotone = m;

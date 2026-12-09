@@ -7,6 +7,7 @@ classdef iqc_loop_split
         loop = []; %loop transformation (in lft/star product form)
         M=0;    %running cost
         X=0;    %terminal cost
+        passive_type = true; 
     end
     
     methods
@@ -244,6 +245,7 @@ classdef iqc_loop_split
             iqc_rec.Psi2 = Psi2_rec;
         end        
 
+
         %% factorization routines
         function iqc_factored = factor(obj, perturb)
             %FACTOR factorization of the IQC for synthesis. The tall
@@ -295,7 +297,7 @@ classdef iqc_loop_split
 
             if need_to_factor
                 %TODO: implement the spectral factorization
-
+                obj = obj.absorb_terminal_cost();
                 iqc_factored = obj.perform_factorization(perturb );
                               
             else
@@ -304,6 +306,78 @@ classdef iqc_loop_split
                 D3 = zeros(obj.nw, obj.nz);
                 iqc_factored = iqc_loop_factored(Psi1, Psi2,...
                     C3, D3, obj.M, obj.X, obj.loop);
+            end
+        end
+
+
+
+        function iqc_abs = absorb_terminal_cost(obj)
+            iqc_abs = obj;
+            if isempty(obj.X) || all(obj.X == 0, 'all')
+                return;
+            end
+            
+            if obj.passive_type
+                %passivity type
+
+                %positive-negative type
+                
+                [A1, B1, C1, D1] = ssdata(obj.Psi1);
+                [p1, n1] = size(C1);
+                [~, m1] = size(D1);
+
+                [A2, B2, C2, D2] = ssdata(obj.Psi2);
+                [p2, n2] = size(C2);
+                [~, m2] = size(D2);
+
+
+                Morig = obj.M;
+
+                Mcore = Morig((p1+1):end, 1:p1);
+
+                X_passive = obj.X(1:n2, (n2+1):end);
+
+                %lift the inputs (C: [Cbase; 0], D: [Dbase; I])
+                C1_aug = [Mcore * C1; X_passive * A1; -X_passive];
+                C2_aug = [C2; A2; eye(n2)];
+
+                D1_aug = [Mcore * D1; X_passive * B1; zeros(n2, m1)];
+                D2_aug = [D2; B2; zeros(n2, m2)];
+
+                iqc_abs.Psi1 = ss(A1, B1, C1_aug, D1_aug, 1);
+                iqc_abs.Psi2 = ss(A2, B2, C2_aug, D2_aug, 1);
+
+                %create the filter, retaining the passivity specification
+                n_new = size(C1_aug, 1);
+                iqc_abs.M = kron([0, 1; 1, 0], eye(n_new));
+                
+                % iqc_abs.M = blkdiag(obj.M, obj.X, -obj.X);
+                iqc_abs.X = zeros(size(obj.X));
+
+            else
+                %positive-negative type
+                [A1, B1, C1, D1] = ssdata(Psi1);
+                [p1, n1] = size(C1);
+                [~, m1] = size(D1);
+    
+                [A2, B2, C2, D2] = ssdata(Psi2);
+                [p2, n2] = size(C2);
+                [~, m2] = size(D2);
+
+
+                %lift the inputs
+                C1_aug = [C1; A1; zeros(n2, n1); eye(n1); zeros(n2, n1)];
+                C2_aug = [C2; zeros(n1, n2); A2; zeros(n1, n2); eye(n2)];
+
+                D1_aug = [D1; B1; zeros(n2, m1);  zeros(n1, m1), zeros(n2, m1)];
+                D2_aug = [D2; zeros(n1, m2); B2; zeros(n1, m2); zeros(n2, m2)];
+
+                iqc_abs.Psi1 = ss(A1, B1, C1_aug, D1_aug, 1);
+                iqc_abs.Psi2 = ss(A2, B2, C2_aug, D2_aug, 1);
+
+                %create the filter
+                iqc_abs.M = blkdiag(obj.M, obj.X, -obj.X);
+                iqc_abs.X = zeros(size(obj.X));
             end
         end
 
@@ -318,37 +392,13 @@ classdef iqc_loop_split
 
             %first determine the type of factorization
             
-            % if nargin < 2
-            %     perturb = 1e-4;
-            % end                                
-            np = obj.np;
-            nq = obj.nq;
-
- 
-            %specialized factorization for zames-falb type multipliers
+            %assign passivity by default (keep it stored in the generated
+            %IQC)
 
 
-            if mod(nq, 2) > 0
-                is_passive = false;
-            else
-                reps = nq/2;
-                Mref = kron([0, 0, 0, 1; ...
-                          0, 0, 1, 0; ...
-                          0, 1, 0, 0; ...
-                          1, 0, 0, 0], eye(reps));
-    
-                %a bit hacked together logic here
-                is_passive = (np == nq) && all(size(obj.M) == size(Mref)) && all(obj.M == Mref, "all") && ...
-                    all(obj.Psi1.C(np/2 + (1:nq/2), :)==0, "all") && ...
-                    all(obj.Psi2.C(np/2 + (1:nq/2), :)==0, "all") && ...
-                    all(obj.Psi1.D(np/2 + (1:nq/2), :)==eye(nq/2), "all") && ...
-                    all(obj.Psi2.D(np/2 + (1:nq/2), :)==eye(nq/2), "all");
 
-            end
-            
-            if is_passive
-                %passive factorization
-                % iqc_factored = obj.passive_factorization();
+            if obj.passive_type
+                %passive factorization                
 
                 iqc_factored = obj.passive_factorize();
             else
@@ -386,14 +436,16 @@ classdef iqc_loop_split
             %extract data from the multipliers
             p1t = size(obj.Psi1, 1)/2;
 
-            Psi1 = obj.Psi1(1:p1t, :);
-            Psi2 = obj.Psi2(1:p1t, :);
+            % Psi1 = obj.Psi1(1:p1t, :);
+            % Psi2 = obj.Psi2(1:p1t, :);
 
-            [A1, B1, C1, D1] = ssdata(Psi1);
+            [A1, B1, C1, D1] = ssdata(obj.Psi1);
             [p1, n1] = size(C1);
 
-            [A2, B2, C2, D2] = ssdata(Psi2);
+            [A2, B2, C2, D2] = ssdata(obj.Psi2);
             [p2, n2] = size(C2);
+
+            
 
 
             Mhat = kron([0, 1; 1, 0], eye(p1));
@@ -405,20 +457,41 @@ classdef iqc_loop_split
 
 
 
-            [Psi1w] = warp_system_mat(Psi1, alpha, beta);
+            [Psi1w] = warp_system_mat(obj.Psi1, alpha, beta);
             [A1w, B1w, C1w, D1w] = ssdata(Psi1w);
 
-            [Psi2w] = warp_system_mat(Psi2, alpha, beta);
+            [Psi2w] = warp_system_mat(obj.Psi2, alpha, beta);
             [A2w, B2w, C2w, D2w] = ssdata(Psi2w);
 
 
             %step 2:
             %get the reference supply rate, match this via a nonsymmetric 
             %continuous algebraic riccati equation            
-            CD1 = [C1w, D1w; zeros(p1, n1), eye(p1)];
-            CD2 = [C2w, D2w; zeros(p2, n2), eye(p2)];
+            % CD1 = [C1w, D1w; zeros(p1, n1), eye(p1)];
+            % CD2 = [C2w, D2w; zeros(p2, n2), eye(p2)];
 
-            Supp = CD2' * Mhat * CD1;
+            CD1 = [C1w, D1w];
+            CD2 = [C2w, D2w];
+            Supp = CD2' * CD1;
+
+            % if all(obj.X == 0, 'all')
+            %     %incorporate the terminal cost into the supply rate 
+            %     % (stage cost)
+            % 
+            %     Xw = 2 * (alpha/beta) * obj.X;
+            % 
+            %     Aw = blkdiag(A1w, A2w);
+            %     Bw = blkdiag(A1w, A2w);
+            % 
+            %     Awblock = [Aw, Bw; eye(obj.nf), zeros(size(Bw))];
+            %     Xwblock = blkdiag(Xw, -Xw);
+            % 
+            %     supp_term_block = Awblock' * Xwblock * Awblock;
+            % 
+            %     % supp_extract = supp_term_block()
+            % 
+            %     % X12w = Xw(1:obj.nx1, (obj.nx1+1) : end);
+            % end
 
             %index into the supply rate
             Qw = Supp(1:n2, 1:n1);
@@ -463,19 +536,21 @@ classdef iqc_loop_split
             %step 4:
             %index the continuous-time factors
             D1hatw = Rw;
-            D2hatw = eye(p2);
+            D2hatw = eye(size(Rw));
             
             C2hatw = (D1hatw \ (W_stab * B1w + L1w)');
             C1hatw = D2hatw \ (B2w' * W_stab + L2w);
 
 
+            p1w = size(C1hatw, 1);
+            p2w = size(C1hatw, 1);
             %step 5:
             %transform back into discrete-time
             T1 = [alpha*A1 + beta*eye(n1), alpha*B1;
-                zeros(p1, n1), eye(p1)];
+                zeros(p1w, n1), eye(p1w)];
             
             T2 = [beta*A2 + alpha*eye(n2), beta*B2;
-                zeros(p2, n2), eye(p2)];
+                zeros(p2w, n2), eye(p2w)];
             
             S1block = [C1hatw, D1hatw] * T1;
             S2block = [C2hatw, D2hatw] * T2;
@@ -512,9 +587,10 @@ classdef iqc_loop_split
             Z = 2 * [zeros(n2), W_stab; W_stab', zeros(n1)];
             Xhat = Xhat + Z;
             
-            C3 = zeros(p1, n2);
-            D3 =  zeros(p1, p1);            
+            C3 = zeros(size(C1hat, 1), size(C2hat, 2));
+            D3 = zeros(size(D1hat, 1), size(D2hat, 2));
             
+            Mhat = kron([0, 1; 1, 0], size(C1hat, 1));
             iqc_factored = iqc_loop_factored(Psi1hat, Psi2hat, C3, D3, ...
                  Mhat, Xhat, obj.loop);
 
@@ -717,4 +793,5 @@ classdef iqc_loop_split
         end
     end
 end
+
 

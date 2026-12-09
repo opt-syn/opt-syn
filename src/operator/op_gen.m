@@ -390,9 +390,16 @@ classdef op_gen  < operator_interface
             [psi1, psi2] = build_psi(obj, vars, 0, reps);
 
             iqc_orig = iqc_loop_split(psi1, M, loop, psi2, X);
+            iqc_orig.passive_type = obj.is_passive_type();
 
             iqc = iqc_orig.lift(obj.c);                
             
+        end
+
+        function [verdict] = is_passive_type(obj)
+            %IS_PASSIVE_TYPE does the filter obey a passivity
+            %specification?
+            verdict = ~isempty(obj.cocoercive) || ~isempty(obj.lipschitz);
         end
 
 

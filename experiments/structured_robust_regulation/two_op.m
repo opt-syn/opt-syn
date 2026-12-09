@@ -5,8 +5,8 @@ SML = true;
 
 if SML
     op1 = op_sml(m, L);
-    % order = {[1, 1], [1,1]};
-    order = {[1, 0], [1, 0]};
+    order = {[1, 1], [1,1]};
+    % order = {[1, 0], [1, 0]};
 else
     op1 = op_gen();
     op1.monotone = m;
@@ -40,7 +40,7 @@ man = opt_synthesis(sys, config);
 
 
 %three rounds of alternation
-Niter = 3; 
+Niter = 2; 
 [sol_h, v_h] = man.alternate(Niter, order);
 sol = sol_h{end, end};
 % sol = man.bisect([], specs);
