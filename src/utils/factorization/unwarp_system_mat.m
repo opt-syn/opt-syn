@@ -18,7 +18,7 @@ am = inv(Aw - I);
 
 
 
-Aw = (-beta/alpha) * (Aw + I) * am;
+A = (-beta/alpha) * (Aw + I) * am;
 B = (1/alpha) * (-am) * Bw;
 C = -2 * beta * Cw * am;
 D = Dw + alpha*C*B;

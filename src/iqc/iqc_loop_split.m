@@ -658,11 +658,11 @@ classdef iqc_loop_split
             B1hat = B1w;       
 
             D1hat = chol(R_1);
-            Z11 = icare(A1w, B1w, Q_1, R_1, S_1); %stabilizing
+            Z11 = icare(A1w, B1w, Q_1, R_1, S_1, 'anti'); %stabilizing
 
             C1hat = D1hat' \ (B1w'*Z11 + S_1');
 
-            A1hatinv = A1hat - B1hat * (D1hat' \ C1hat); %should be Hurwitz
+            A1hatinv = A1hat - B1hat * (D1hat' \ C1hat); %should be anti-Hurwitz
             
             Psi1c = ss(A1hat, B1hat, C1hat, D1hat);      
 
@@ -672,69 +672,91 @@ classdef iqc_loop_split
             %step 3: construct Psi3hat
             %Psi3hat = Psi1^(-*) Psi1^* M Psi2
 
+
             P1hat = (C1w' - C1hat'*((D1hat') \ D1w')) * obj.M;
             P2hat = (D1hat') \ (D1w' * obj.M);
 
-            A2hat = [-A1w' + C1hat' * ((D1hat') \ B1w'), P1hat * C2w;
-                zeros(n2, n1), A2w];
+            %half of modes are stable (A2w), half are unstable (-A1hatinv)
+            A2hat = [-A1hatinv, P1hat * C2w;
+                zeros(n2, n1), A2w]; %should be Hurwitz
             B2hat =  [P1hat * D2w; B2w];
-            C2hat = [(-(D1hat') \ B1w'), P2hat * C2w];
-            D2hat = P2hat * D2w;
+            C3hat = [(-(D1hat') \ B1w'), P2hat * C2w];
+            D3hat = P2hat * D2w;
+            
+            % Psi2c = ss(A2hat, B2hat, C2hat, D2hat);   
 
-            %(psi2: (A2w, B2w, C2w, D2w))
-            % Psi2hat_pre= minreal(ss(A2hat, B2hat, C2hat, D2hat));
-            % Psi2hat = balreal(Psi3hat_pre);
-
-            Psi2c = ss(A2hat, B2hat, C2hat, D2hat);   
-
+            
 
             %step 4: construct Psi2hat (gain of 1)
-            C2tilde = [C2w; C2hat]; D2tilde = [D2w; D2hat];
-            Mtilde = blkdiag(obj.M, eye(size(C2hat, 1)));
+
+
+            
+            
+            C2tilde = [[zeros(size(C2w, 1), size(A1hatinv, 1)), C2w]; C3hat]; 
+            D2tilde = [D2w; D3hat];
+            Mtilde = blkdiag(obj.M, eye(size(C3hat, 1)));
 
             supp_2 =[C2tilde, D2tilde]' * Mtilde * [C2tilde, D2tilde];
+            
+            %solve indefinite ARI
 
-            Q_2 = supp_2(1:n2, 1:n2);
-            S_2 = supp_2(1:n2, n2+1:end);
-            R_2 = supp_2(n2+1:end, n2+1:end);
+
+            nh2 = size(A2hat, 1);
+            Q_2 = supp_2(1:nh2, 1:nh2);
+            S_2 = supp_2(1:nh2, nh2+1:end);
+            R_2 = supp_2(nh2+1:end, nh2+1:end);
 
 
             Z22 = icare(A2hat, B2hat, Q_2, R_2, S_2); %stabilizing
 
-            D3hat = chol(-R_2);
-            C3hat = (D2hat') \ (B2hat'*Z22 + S_2');
+            D2hat = chol(R_2);
+            C2hat = (D2hat') \ (B2hat'*Z22 + S_2');
 
-            
+            A2hatinv = A2hat - B2hat * (D2hat' \ C2hat); %should be anti-Hurwitz
 
             %step 6: summarize the continuous-time filter
-            Ahatw = blkdiag(A1w, A2w);
-            Bhatw = blkdiag(B1w, B2w);            
+            Ahatw = blkdiag(A1hat, A2hat);
+            Bhatw = blkdiag(B1hat, B2hat);            
             Chatw = block_upper_tri(C1hat, C3hat,  C2hat);            
             Dhatw = block_upper_tri(D1hat, D3hat,  D2hat);
 
+            Psihatw = ss(Ahatw, Bhatw, Chatw, Dhatw);
+            % Psihatw = struct('A', Ahatw, 'B', Bhatw, 'Chat', Chatw);
+
+            %dimensions are wrong here
+            % Vh = obj.compute_Vhat(Psihatw);
+            
+            
             %step 7: form the supply function and terminal cost
 
             Mhat = blkdiag(eye(size(C1hat, 1)), -eye(size(C2hat, 1)));            
             
+            %(24) of IQC paper: solution to riccati equation
+
+            nh1 = size(A1hat, 1);
+            nh2 = size(A2hat, 1);
+
+            Jhat = eye(nh1, nh2);
+            Xhatw = [-Z11, Jhat; Jhat', -Z22];
 
 
-
-            side_block = [[Chatw, Dhatw]; [C1w, C2w, D1w, D2w]];
-            supp_term = side_block'*blkdiag(Mhat,-obj.M)*side_block;
+            % side_block = [[Chatw, Dhatw]; [C1w, C2w, D1w, D2w]];
+            % supp_term = side_block'*blkdiag(Mhat,-obj.M)*side_block;
             
-
-            n = n1 + n2;
-            Q_T = supp_term(1:n, 1:n);
-            S_T = supp_term(1:n, n+1:end);
-            R_T = supp_term(n+1:end, n+2:end);
-
-            Aw = blkdiag(A1w, A2w);
-            Bw = blkdiag(B1w, B2w);
-            Xhatw = icare(Aw, Bw, Q_T, R_T, S_T);
+            % supp_term = [Chatw, Dhatw]' * Mhat * [Chatw, Dhatw] ...
+            %     - [C1w, C2w, D1w, D2w]' * obj.M * [C1w, C2w, D1w, D2w];
+            % n = n1 + n2;
+            % Q_T = supp_term(1:n, 1:n);
+            % S_T = supp_term(1:n, n+1:end);
+            % R_T = supp_term(n+1:end, n+2:end);
+            % 
+            % Aw = blkdiag(A1w, A2w);
+            % Bw = blkdiag(B1w, B2w);
+            % Xhatw = icare(Aw, Bw, Q_T, R_T, S_T);
             
             %step 8: move back to discrete time            
 
-            Psihat = unwarp_system_mat(Aw, Bw, Chatw, Dhatw);
+            Psihat = unwarp_system_mat(Psihatw, alpha, beta);
             Xhat = 2*Xhatw;
 
             [Ah, Bh, Ch, Dh] = ssdata(Psihat);
@@ -920,8 +942,7 @@ classdef iqc_loop_split
         end
         
     
-    
-    
+            
         function [ Vh] = compute_Vhat(obj, Psih)          
             % find a state-coordinate change matrix, 
             % such that Vhat*Ahat=Apsi*Vhat, Vhat*Bhat=Bpsi, and
@@ -942,11 +963,21 @@ classdef iqc_loop_split
             npsi = length(Apsi);
 
             %state transformation matrix
-            Kvh = [ kron(eye(npsih),Apsi)-kron(Psih.A',eye(npsi));
-                     kron(eye(npsih),Cpsi);
-                     kron(Psih.B',eye(npsi))                        ];
+ 
+            KA = kron(eye(npsih),Apsi)-kron(Psih.A',eye(npsi));
+            aA = zeros(npsi*npsih,1);
+
+            KB = kron(Psih.B',eye(npsi));            
+            aB = Bpsi(:);
+
+            KC = kron(eye(npsih),Cpsi);
+            aC = Psih.Chat(:);
             
-            ansvh = [ zeros(npsi*npsih,1); Psih.Chat(:); Bpsi(:)       ];
+
+            
+            Kvh = [KA; KB; KC];
+            ansvh = [aA; aB; aC];
+
 
             Vh = Kvh \ ansvh; 
                    
@@ -961,6 +992,10 @@ classdef iqc_loop_split
 
         end
     end
+    
+    
+      
+    
 end
 
 
