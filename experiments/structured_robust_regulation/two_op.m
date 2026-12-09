@@ -1,17 +1,19 @@
 %% describe the operators
 m = 1; L = 5;
 
-SML = true;
+% SML = true;
+SML = false;
 
 if SML
     op1 = op_sml(m, L);
-    order = {[1, 1], [1,1]};
-    % order = {[1, 0], [1, 0]};
+    order = {[2, 1], [2,1]}; %non-causal
+    % order = {[2, 0], [2,0]};   %causal
+    
 else
     op1 = op_gen();
     op1.monotone = m;
     op1.cocoercive = 1/L;
-    order = {1, 1};
+    order = {1, [1, 1]};
 end
 
 op2 = op_pcc();
@@ -40,7 +42,7 @@ man = opt_synthesis(sys, config);
 
 
 %three rounds of alternation
-Niter = 2; 
+Niter = 3; 
 [sol_h, v_h] = man.alternate(Niter, order);
 sol = sol_h{end, end};
 % sol = man.bisect([], specs);

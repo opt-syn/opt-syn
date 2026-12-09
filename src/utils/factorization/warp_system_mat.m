@@ -1,6 +1,6 @@
 function [sys_warp] = warp_system_mat(sys, alpha, beta)
 %WARP_SYSTEM use a mobius transformation to warp a system via 
-% z -> (alpha z - b)/(alpha z + b)
+% z -> (alpha z - beta)/(alpha z + beta)
 
 
 if nargin == 1

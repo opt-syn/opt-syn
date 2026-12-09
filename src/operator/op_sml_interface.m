@@ -48,6 +48,12 @@ classdef op_sml_interface < operator_interface
             se = obj.L == obj.m;
         end
         
+        function verdict = is_passive_type(obj)
+            %IS_PASSIVE_TYPE does this operator obey a passivity
+            %specification?
+            verdict = true;
+        end
+
         function sig = sigma(obj)            
             %SIGMA used to define all IQCs
             %

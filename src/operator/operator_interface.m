@@ -65,6 +65,8 @@ classdef (Abstract) operator_interface
     
                 iqc_orig = iqc_loop_split(psi1, M, loop, psi2, X);
     
+                iqc_orig.passive_type = obj.is_passive_type();
+                
                 iqc = iqc_orig.lift(obj.c);
                 
                 % cons = obj.filter_constraints(cons, order, vars, iqc);

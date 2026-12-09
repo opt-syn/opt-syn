@@ -399,7 +399,7 @@ classdef op_gen  < operator_interface
         function [verdict] = is_passive_type(obj)
             %IS_PASSIVE_TYPE does the filter obey a passivity
             %specification?
-            verdict = ~isempty(obj.cocoercive) || ~isempty(obj.lipschitz);
+            verdict = (isempty(obj.cocoercive) && isempty(obj.lipschitz) && isempty(obj.inverse_lipschitz));
         end
 
 

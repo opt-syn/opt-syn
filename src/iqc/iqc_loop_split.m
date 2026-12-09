@@ -194,6 +194,7 @@ classdef iqc_loop_split
         
     
                     iqc = iqc_loop_split(Psi1, M, loop, Psi2, X);
+                    ic.passive_type = obj.passive_type && b.passive_type;
 
                 end
         end
@@ -215,6 +216,7 @@ classdef iqc_loop_split
             X_lift = kron_eye(obj.X, c);
             
             iqc_lift = iqc_loop_split(Psi1_lift, M_lift, loop_lift, Psi2_lift, X_lift);
+            iqc_lift.passive_type = obj.passive_type;
         end
 
 
@@ -243,11 +245,12 @@ classdef iqc_loop_split
 
             iqc_rec.Psi1 = Psi1_rec;
             iqc_rec.Psi2 = Psi2_rec;
+            iqc_rec.passive_type = obj.passive_type;
         end        
 
 
         %% factorization routines
-        function iqc_factored = factor(obj, perturb)
+        function iqc_factored = factor(obj)
             %FACTOR factorization of the IQC for synthesis. The tall
             %filters must be factored into a square system to allow for
             %inversion and IQC synthesis.
@@ -298,7 +301,7 @@ classdef iqc_loop_split
             if need_to_factor
                 %TODO: implement the spectral factorization
                 obj = obj.absorb_terminal_cost();
-                iqc_factored = obj.perform_factorization(perturb );
+                iqc_factored = obj.perform_factorization();
                               
             else
                 %the filter is already factored. fill in the information.
@@ -381,7 +384,7 @@ classdef iqc_loop_split
             end
         end
 
-        function iqc_factored = perform_factorization(obj, perturb);
+        function iqc_factored = perform_factorization(obj)
             %PERFORM_FACTORIZATION
             %the inner parts of the spectral factorization routines
             % Returns:
@@ -418,20 +421,17 @@ classdef iqc_loop_split
                 iqc_factored = obj.hinf_factorize();
             end
 
-            %now do the factorization
-
-            
+        
         end
 
-        function [iqc_factored, Vh, Z] = passive_factorize(obj)
+        function [iqc_factored] = passive_factorize(obj)
             %passive_FACTORIZE perform a canonical factorization for
             %operators with passive-type running costs. This is used for
             %the class :math:`S_{m, L}`.
             %
             % Returns:
             %   iqc_factored (iqc_loop_factored): factored IQC with same frequency response
-            %   Vh: state coordinate change
-            %   Z:  terminal cost matrix 
+ 
 
             %extract data from the multipliers
             p1t = size(obj.Psi1, 1)/2;
@@ -542,6 +542,8 @@ classdef iqc_loop_split
             C1hatw = D2hatw \ (B2w' * W_stab + L2w);
 
 
+            
+            
             p1w = size(C1hatw, 1);
             p2w = size(C1hatw, 1);
             %step 5:
@@ -581,11 +583,11 @@ classdef iqc_loop_split
             Vh = eye(n1 + n2);
             % Vh = obj.compute_Vhat(Psih);
             % Xh_V = Vh'*obj.X*Vh;
-            Xhat = obj.X;
+            % Xhat = obj.X;
 
             %TODO: VERIFY THIS
             Z = 2 * [zeros(n2), W_stab; W_stab', zeros(n1)];
-            Xhat = Xhat + Z;
+            Xhat =  Z;
             
             C3 = zeros(size(C1hat, 1), size(C2hat, 2));
             D3 = zeros(size(D1hat, 1), size(D2hat, 2));
@@ -599,7 +601,174 @@ classdef iqc_loop_split
 
         
 
-        function [iqc_factored, Vh, Z] = hinf_factorize(obj)
+        function [iqc_factored ] = hinf_factorize(obj)
+            %HINF_FACTORIZE perform an h-infinity type factorization
+            %
+            % Returns:
+            %   iqc_factored (iqc_loop_factored): factored IQC with same frequency response
+            %   Vh: state coordinate change
+            %   Z:  terminal cost matrix 
+
+            %Based on Factorization Type I of Veenman thesis (to get
+            %bistability)
+            %
+            % no longer based on Lemma 4 of Veenman Scherer, IQC Synthesis for General
+            %Dynamic Multipliers. 
+
+            %This is an alternative to the Schwenkel code
+            %(hinf_factorize_poles), left for a legacy. 
+
+
+            %step 0: get dimensions
+
+            [p1, n1] = size(obj.Psi1.C);
+            m1 = size(obj.Psi1.D, 2);
+
+            [p2, n2] = size(obj.Psi2.C);
+            m2 = size(obj.Psi2.D, 2);
+
+
+            %step 1:
+            %apply a Mobius transformation, convert to continuous time
+            alpha = 1;
+            beta = 1;
+            
+            [Psi1w_part] = warp_system_mat(obj.Psi1, alpha, beta);
+            [Psi2w_part] = warp_system_mat(obj.Psi2, alpha, beta);            
+            
+            %form the partition [Psi1, Psi2] from blkdiag(Psi1w, Psi2w)
+            %this partition is special to loop-split
+            Psi1w = [Psi1w_part; zeros(p2, m1)];
+            Psi2w = [zeros(p1, m2); Psi2w_part];       
+
+            [A1w, B1w, C1w, D1w] = ssdata(Psi1w);
+            [A2w, B2w, C2w, D2w] = ssdata(Psi2w);
+
+
+            %step 2: construct Psi1hat
+            supp_1 = [C1w, D1w]' * obj.M * [C1w, D1w];
+
+            Q_1 = supp_1(1:n1, 1:n1);
+            S_1 = supp_1(1:n1, n1+1:end);
+            R_1 = supp_1(n1+1:end, n1+1:end);
+
+
+
+            A1hat = A1w;
+            B1hat = B1w;       
+
+            D1hat = chol(R_1);
+            Z11 = icare(A1w, B1w, Q_1, R_1, S_1); %stabilizing
+
+            C1hat = D1hat' \ (B1w'*Z11 + S_1');
+
+            A1hatinv = A1hat - B1hat * (D1hat' \ C1hat); %should be Hurwitz
+            
+            Psi1c = ss(A1hat, B1hat, C1hat, D1hat);      
+
+
+            %(psi1: (A1w, B1w, C1w, D1w))
+
+            %step 3: construct Psi3hat
+            %Psi3hat = Psi1^(-*) Psi1^* M Psi2
+
+            P1hat = (C1w' - C1hat'*((D1hat') \ D1w')) * obj.M;
+            P2hat = (D1hat') \ (D1w' * obj.M);
+
+            A2hat = [-A1w' + C1hat' * ((D1hat') \ B1w'), P1hat * C2w;
+                zeros(n2, n1), A2w];
+            B2hat =  [P1hat * D2w; B2w];
+            C2hat = [(-(D1hat') \ B1w'), P2hat * C2w];
+            D2hat = P2hat * D2w;
+
+            %(psi2: (A2w, B2w, C2w, D2w))
+            % Psi2hat_pre= minreal(ss(A2hat, B2hat, C2hat, D2hat));
+            % Psi2hat = balreal(Psi3hat_pre);
+
+            Psi2c = ss(A2hat, B2hat, C2hat, D2hat);   
+
+
+            %step 4: construct Psi2hat (gain of 1)
+            C2tilde = [C2w; C2hat]; D2tilde = [D2w; D2hat];
+            Mtilde = blkdiag(obj.M, eye(size(C2hat, 1)));
+
+            supp_2 =[C2tilde, D2tilde]' * Mtilde * [C2tilde, D2tilde];
+
+            Q_2 = supp_2(1:n2, 1:n2);
+            S_2 = supp_2(1:n2, n2+1:end);
+            R_2 = supp_2(n2+1:end, n2+1:end);
+
+
+            Z22 = icare(A2hat, B2hat, Q_2, R_2, S_2); %stabilizing
+
+            D3hat = chol(-R_2);
+            C3hat = (D2hat') \ (B2hat'*Z22 + S_2');
+
+            
+
+            %step 6: summarize the continuous-time filter
+            Ahatw = blkdiag(A1w, A2w);
+            Bhatw = blkdiag(B1w, B2w);            
+            Chatw = block_upper_tri(C1hat, C3hat,  C2hat);            
+            Dhatw = block_upper_tri(D1hat, D3hat,  D2hat);
+
+            %step 7: form the supply function and terminal cost
+
+            Mhat = blkdiag(eye(size(C1hat, 1)), -eye(size(C2hat, 1)));            
+            
+
+
+
+            side_block = [[Chatw, Dhatw]; [C1w, C2w, D1w, D2w]];
+            supp_term = side_block'*blkdiag(Mhat,-obj.M)*side_block;
+            
+
+            n = n1 + n2;
+            Q_T = supp_term(1:n, 1:n);
+            S_T = supp_term(1:n, n+1:end);
+            R_T = supp_term(n+1:end, n+2:end);
+
+            Aw = blkdiag(A1w, A2w);
+            Bw = blkdiag(B1w, B2w);
+            Xhatw = icare(Aw, Bw, Q_T, R_T, S_T);
+            
+            %step 8: move back to discrete time            
+
+            Psihat = unwarp_system_mat(Aw, Bw, Chatw, Dhatw);
+            Xhat = 2*Xhatw;
+
+            [Ah, Bh, Ch, Dh] = ssdata(Psihat);
+
+
+            Ah1 = Ah(1:n1, 1:n1);
+            Ah2 = Ah(n1+1:end, n1+1:end);
+            
+
+            nh = size(Dh, 1)/2;
+            Bh1 = Bh(1:n1, 1:nh);
+            Bh2 = Bh(n1+1:end, nh+1:end);
+
+            Ch1 = Ch(1:nh, 1:n1);            
+            Ch2 = Ch(nh+1:end, n1+1:end);
+            Ch3 = Ch(1:nh, n1 + 1:end);
+
+            Dh1 = Dh(1:nh, 1:nh);            
+            Dh2 = Dh(nh+1:end, nh+1:end);
+            Dh3 = Dh(1:nh, nh+1:end);
+
+
+            Psi1hat = ss(Ah1, Bh1, Ch1, Dh1, 1);
+            Psi2hat = ss(Ah2, Bh2, Ch2, Dh2, 1);
+            
+
+            %package everything up
+            iqc_factored = iqc_loop_factored(Psi1hat, Psi2hat, Ch3, Dh3, ...
+                Mhat, Xhat, obj.loop);
+
+ 
+        end
+
+        function [iqc_factored, Vh, Z] = depr_hinf_factorize_poles(obj)
             %HINF_FACTORIZE perform an h-infinity type factorization
             %
             % Returns:
